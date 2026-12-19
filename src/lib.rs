@@ -1,13 +1,15 @@
-//! Mystical Agradditions for Horizon: the six tier-6 crops and the two mob drops.
+//! Mystical Agradditions for Horizon: the six tier-6 crops, the two mob drops and the six
+//! essence apples.
 //!
 //! Upstream (see `FINDINGS.md`) is `MysticalCropBlock` from the parent Mystical Agriculture:
 //! a crop on the wheat template whose `canGrow` needs the crop's own crux two blocks below,
 //! whose bone meal never grows it, and whose `getDrops` returns the tier's essence and seeds.
-//! `MobDropsHandler` adds the Wither's `withering_soul` and the Ender Dragon's `dragon_scale`.
+//! `MobDropsHandler` adds the Wither's `withering_soul` and the Ender Dragon's `dragon_scale`,
+//! and `EssenceAppleTier` gives each eaten essence apple its tier's effects.
 //! The rules — the six-crop table, the crux gate, the tier-6 harvest counts, the two drop
-//! rolls — live in [`runtime`], a plain module with no `mod_api` types, so `cargo test`
-//! exercises them without the game. [`support`] is the glue: one block Part, the loot hook and
-//! the mob-drop hook.
+//! rolls, the apple tiers and their stacking duration — live in [`runtime`], a plain module
+//! with no `mod_api` types, so `cargo test` exercises them without the game. [`support`] is
+//! the glue: one block Part, the loot hook, the mob-drop hook and the consume-effect hook.
 //!
 //! # Where the retired container's hooks went
 //!
@@ -36,7 +38,8 @@ pub mod runtime;
 mod support;
 
 use mod_api::{
-    self, Flow, Hooks, LivingDropsEvent, LootDropsEvent, Registrar, RegistrationContext, ServerHost,
+    self, ConsumeEffectEvent, Flow, Hooks, LivingDropsEvent, LootDropsEvent, Registrar,
+    RegistrationContext, ServerHost,
 };
 
 /// The mod has no settings: what it keeps is the content's own ids, resolved once.
@@ -61,5 +64,11 @@ impl Hooks for Mod {
     fn living_drops(&self, host: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
         support::on_living_drops(host, event);
         Flow::Continue
+    }
+
+    /// An essence apple was eaten: `EssenceAppleTier.onFoodEaten` applies the
+    /// tier's effects at level II, each stacking on its current duration.
+    fn consume_effect(&self, host: &mut dyn ServerHost, event: &mut ConsumeEffectEvent<'_>) {
+        support::on_consume_effect(host, event);
     }
 }

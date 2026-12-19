@@ -2,8 +2,8 @@
 
 A clean-room Rust port of **Mystical Agradditions 1.21.1-8.0.15**
 (`BlakeBr0/MysticalAgradditions`, MIT), an add-on of Mystical Agriculture, for
-Horizon 26.3 on the SDK nightly `0a875da91dbb0fdcb7ba8c42c11341aa229af51a`
-with horizon-mixins `e59da909…`. Version **0.2.1**.
+Horizon 26.3 on the campaign pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19`
+with horizon-mixins `e59da909…`. Version **0.2.6**.
 
 What it implements:
 
@@ -17,7 +17,34 @@ What it implements:
   `withering_soul` on the jar's 35 % chance, and the `mob_drops` gamerule off
   leaves none. The **Ender Dragon's** eight `dragon_scale` are blocked at this
   pin (its death sequence never tells `living_drops`), so `dragon_scale` stays a
-  recipe item without an acquisition path.
+  recipe item without an acquisition path;
+- the **six essence apples** (`EssenceAppleItem`/`EssenceAppleTier`): always
+  edible food (nutrition 6/8/10/12/16/20) that applies its tier's effects at
+  level II for the jar's 180 seconds, **added** to the duration the effect
+  already had, and grants the absorption effect's hearts with it (8 points at
+  level II = 4 hearts; the status alone draws none). Their consume effect is
+  our own kind, handled by the `consume_effect` hook; `insanium_apple` is the
+  one apple recipe carried (the other five need the parent's tier essences);
+- the **six essence coals and their coal blocks** (`EssenceCoalItem`,
+  `EssenceCoalBlockItem`): furnace fuels carrying the jar's own burn times,
+  2400 for inferium doubling to 76800 for insanium, with each block item
+  burning nine times its coal. The 26.3 `minecraft:cooking_fuel` component is
+  what makes the furnace read them. Every coal block crafts from nine coals and
+  uncrafts back; `insanium_coal` crafts from coal and two insanium essences (the
+  other five coal recipes need the parent's tier essences);
+- the **six paxels** (`EssencePaxelItem`, `ModItemTier`): inferium, prudentium,
+  tertium, imperium, supremium and awakened supremium (the jar has no insanium
+  paxel), each a pickaxe, axe and shovel in one carrying its tier's mining
+  speed on all three mineable tags, its durability (half again the tier's, or
+  unbreakable at the top two), its attack bonus and its enchantability as 26.3
+  item components;
+- the **six molten fluids and their buckets** (`ModFluids`, `ModFluidTypes`):
+  `molten_<tier>` for inferium, prudentium, tertium, imperium, supremium and
+  soulium are world fluids carrying the jar's own tint over one shared
+  still/flowing sprite, with a `molten_<tier>_bucket` item each. A bucket pours
+  a source into the world and an empty bucket fills back from it; the fluid
+  block is the pin's water-shaped world block, so it flows as water where the
+  jar's block copies lava's properties (a recorded deviation).
 
 The rest of the mod is a recorded gap list with the reason for each family
 (`notes.md`, "Coverage").
@@ -28,9 +55,9 @@ The rest of the mod is a recorded gap list with the reason for each family
 mysticalagradditions.hmod        # the deliverable, built by `cargo horizon-mod build`
   horizon-mod.toml               # the only manifest: id/version/api/side + [native] pins
   Cargo.toml                     # one crate; depends on horizon-mod-api from .horizon/sdk/
-  src/lib.rs                     # the one impl Hooks: register + loot_drops + living_drops
-  src/support.rs                 # the crops' BlockPart, the loot glue, the mob-drop glue
-  src/runtime.rs                 # the pure rules (14 tests): crops, harvest, mob drops
+  src/lib.rs                     # the one impl Hooks: register + loot_drops + living_drops + consume_effect
+  src/support.rs                 # the crops' BlockPart, the loot/mob-drop/consume-effect glue
+  src/runtime.rs                 # the pure rules (29 tests): crops, harvest, mob drops, apples, coal, fluids, paxels
   assets/mysticalagradditions/   # models, textures, blockstates, item definitions, lang
   data/mysticalagradditions/     # block/item declarations, loot tables, recipes, tags
   LICENSE, LICENSE-NOTICE.md, README.md
@@ -42,30 +69,23 @@ The carried files come from the exact ATM10 jar through
 still matches; the shared crop-stage models come from the parent's MIT jar).
 Local-only until publishing is approved (ARCHITECTURE.md §8).
 
-## Run it
+## Build and check
+
+The whole ladder runs GitHub-hosted (Tier G primary) on the author repo's
+`test/github-actions-mysticalagradditions` branch: fmt, unit tests, clippy, the
+package built twice byte-identical with `cargo horizon-mod check`/`fits`, and the
+full in-game e2e with the inverted `SELFTEST` leg. No local cargo runs.
 
 ```sh
-# the pure runtime and the glue's tests, then the lints and the package
-CARGO_INCREMENTAL=0 cargo test
-CARGO_INCREMENTAL=0 cargo clippy --all-targets -- -D warnings && cargo fmt --check
-rm -f Cargo.lock && CARGO_INCREMENTAL=0 cargo horizon-mod build
-cargo horizon-mod check mysticalagradditions.hmod
-cargo horizon-mod fits mysticalagradditions.hmod --build 0a875da   # made for
-cargo horizon-mod fits mysticalagradditions.hmod --build 0b14f8a   # fits
-
-# the carried content still matches the jar
-python3 tools/carry_content.py --check
-
-# the in-game scenario needs a launcher-built game carrying the package
-ports/tools/launcher-game.sh build mysticalagradditions
-eval "$(ports/tools/launcher-game.sh env mysticalagradditions)"
-ports/tools/build-slot.sh run --job e2e-mysticalagradditions \
-    --port ports/mysticalagradditions --step e2e -- bash tools/e2e-all.sh
+ports/tools/gh-slice.sh prepare mysticalagradditions   # exact slice bytes + workflow
+ports/tools/gh-slice.sh dispatch mysticalagradditions  # ROUTE_DECISION, RUN_ID
+ports/tools/gh-slice.sh mirror mysticalagradditions <run-id>  # logs + delivered .hmod
 ```
 
-`e2e-all.sh` runs the default leg (must pass) plus four fail-capable legs
-(`SELFTEST=1`, `NEGATIVE=1`, `DROPS_SELFTEST=1`, and the unmodified-game control),
-each of which must exit non-zero. `build-slot.sh` is the slot guard; the retired
-`.hnmod` ladder (`tools/horizon.py`) does not apply. See `notes.md` for the
-approach, the migration recipe, the slice history, deviations, gaps and the
-verification tables, and `FINDINGS.md` for the upstream behaviour read.
+The carried content still matches the jar with
+`python3 tools/carry_content.py --check`. `tools/e2e.sh` is the in-game scenario
+the workflow runs; it honours `SELFTEST=1` (the growth inversion), `SELFTEST=apple`
+(the apples' inversion) and `NEGATIVE=1` (the harvest inversion), each of which
+must exit non-zero. See `notes.md` for the approach, the slice history,
+deviations, gaps and the verification tables, and `FINDINGS.md` for the upstream
+behaviour read.

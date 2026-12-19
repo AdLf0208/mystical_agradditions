@@ -9,10 +9,11 @@
 use std::sync::OnceLock;
 
 use mod_api::{
-    self, BlockKey, BlockPart, BlockPos, BlockState, EntityRef, Flow, GameRuleReadError,
-    GameRuleValue, Host, HostBlockStates, IsBonemealSuccessEvent, IsValidBonemealTargetEvent,
-    ItemDrop, ItemKey, ItemStack, LevelHost, LevelRandomHost, LevelSide, LevelWriteHost,
-    LivingDropsEvent, LootDropsEvent, RandomSource, RandomTickEvent, Registrar, ServerHost,
+    self, ActiveEffect, BlockKey, BlockPart, BlockPos, BlockState, ConsumeEffectEvent, EffectKey,
+    EntityRef, Flow, GameRuleReadError, GameRuleValue, Host, HostBlockStates,
+    IsBonemealSuccessEvent, IsValidBonemealTargetEvent, ItemDrop, ItemKey, ItemStack, LevelHost,
+    LevelRandomHost, LevelSide, LevelWriteHost, LivingDropsEvent, LivingRef, LootDropsEvent,
+    RandomSource, RandomTickEvent, Registrar, ServerHost, Tag,
 };
 
 use crate::runtime::{self, Crop};
@@ -34,8 +35,8 @@ static ENTRIES: OnceLock<[Entry; runtime::CROPS.len()]> = OnceLock::new();
 
 /// Resolve the content's ids and attach the growth Part to every crop block.
 ///
-/// All six blocks and eighteen items are declared by this same package, and a requested key
-/// is checked after all declarations, so a missing one refuses the mod at load instead of
+/// All six blocks and twenty-four items are declared by this same package, and a requested
+/// key is checked after all declarations, so a missing one refuses the mod at load instead of
 /// failing silently at the first random tick.
 pub(super) fn register(r: &mut dyn Registrar) {
     let entries: [Entry; runtime::CROPS.len()] = std::array::from_fn(|index| {
@@ -55,11 +56,117 @@ pub(super) fn register(r: &mut dyn Registrar) {
     }
     let withering_soul = r.item_key(runtime::WITHERING_SOUL);
     let dragon_scale = r.item_key(runtime::DRAGON_SCALE);
+    let effects = effect_keys(r);
     let _ = ENTRIES.set(entries);
     let _ = MOB_KEYS.set(MobKeys {
         withering_soul,
         dragon_scale,
     });
+    let _ = EFFECT_KEYS.set(effects);
+}
+
+/// The consume-effect kind the six apple items name in their
+/// `on_consume_effects`; our namespace, so the loader keeps the entry for the hook.
+const APPLE_KIND: &str = "mysticalagradditions:essence_apple";
+
+/// The six effect keys the apple tiers name, resolved once at registration.
+#[derive(Clone, Copy)]
+struct EffectKeys {
+    absorption: EffectKey,
+    speed: EffectKey,
+    resistance: EffectKey,
+    regeneration: EffectKey,
+    strength: EffectKey,
+    haste: EffectKey,
+}
+
+/// The apple tiers' effect keys.
+static EFFECT_KEYS: OnceLock<EffectKeys> = OnceLock::new();
+
+/// Request the six effects the apple tiers name.
+fn effect_keys(r: &mut dyn Registrar) -> EffectKeys {
+    EffectKeys {
+        absorption: r.effect_key(runtime::ABSORPTION),
+        speed: r.effect_key(runtime::SPEED),
+        resistance: r.effect_key(runtime::RESISTANCE),
+        regeneration: r.effect_key(runtime::REGENERATION),
+        strength: r.effect_key(runtime::STRENGTH),
+        haste: r.effect_key(runtime::HASTE),
+    }
+}
+
+/// The resolved key for one of [`runtime`]'s effect ids, or `None` for another id.
+fn key_for(keys: &EffectKeys, id: &str) -> Option<EffectKey> {
+    match id {
+        "minecraft:absorption" => Some(keys.absorption),
+        "minecraft:speed" => Some(keys.speed),
+        "minecraft:resistance" => Some(keys.resistance),
+        "minecraft:regeneration" => Some(keys.regeneration),
+        "minecraft:strength" => Some(keys.strength),
+        "minecraft:haste" => Some(keys.haste),
+        _ => None,
+    }
+}
+
+/// The `tier` field of an apple's consume-effect payload, or `None` when the
+/// payload carries no readable one.
+fn tier_in(data: &Tag) -> Option<String> {
+    match data.get("tier") {
+        Some(Tag::String(name)) => name.to_string().ok(),
+        _ => None,
+    }
+}
+
+/// `EssenceAppleItem.finishUsingItem` → `EssenceAppleTier.onFoodEaten`: apply the
+/// eaten apple's tier effects, each at level II for its own duration plus the
+/// duration the player already had.
+pub(super) fn on_consume_effect(host: &mut dyn ServerHost, event: &mut ConsumeEffectEvent<'_>) {
+    if event.kind != APPLE_KIND {
+        return;
+    }
+    let Some(tier) = tier_in(event.data).and_then(|name| runtime::AppleTier::by_name(&name)) else {
+        return;
+    };
+    let Some(keys) = EFFECT_KEYS.get() else {
+        return;
+    };
+    let Some(player) = host.players().acting_player() else {
+        return;
+    };
+    let living = LivingRef::new(player.entity());
+    for &id in tier.effects {
+        let Some(key) = key_for(keys, id) else {
+            continue;
+        };
+        let current = living.effect(&*host, key).map(|effect| effect.duration);
+        let duration = runtime::stacked_duration(current);
+        let effect = ActiveEffect::new(
+            key,
+            duration,
+            runtime::APPLE_EFFECT_AMPLIFIER,
+            false,
+            true,
+            true,
+        );
+        living.add_effect(host, &effect);
+        if id == runtime::ABSORPTION {
+            grant_absorption(host, living, key);
+        }
+    }
+}
+
+/// `AbsorptionMobEffect`: the status alone draws no hearts, so the apple's
+/// absorption effect grants `4 * (amplifier + 1)` points, as vanilla's
+/// `onEffectAdded` does; `set_absorption` cuts it to the effect's own
+/// `max_absorption` modifier. The stored instance's amplifier is read back
+/// because `MobEffectInstance.update` keeps a stronger effect already present.
+fn grant_absorption(host: &mut dyn ServerHost, living: LivingRef, key: EffectKey) {
+    let amplifier = living
+        .effect(&*host, key)
+        .map_or(runtime::APPLE_EFFECT_AMPLIFIER, |effect| effect.amplifier);
+    let current = living.absorption(&*host).unwrap_or(0.0);
+    let grant = runtime::absorption_grant(amplifier);
+    let _ = living.set_absorption(host, current.max(grant));
 }
 
 /// The table entry whose block is `state`, or `None` for a block that is not a tier-6 crop.
@@ -347,5 +454,19 @@ mod tests {
         assert_eq!(age_in("mysticalagriculture:inferium_crop[age=2]"), None);
         assert_eq!(age_in("mysticalagradditions:nether_star_crop"), None);
         assert_eq!(age_in("mysticalagradditions:nether_star_crux[age=1]"), None);
+    }
+
+    #[test]
+    fn the_tier_is_read_from_the_apple_payload() {
+        assert_eq!(
+            tier_in(&Tag::compound([("tier", Tag::String("insanium".into()))])),
+            Some("insanium".to_owned())
+        );
+        assert_eq!(tier_in(&Tag::compound([("tier", Tag::Int(6))])), None);
+        assert_eq!(
+            tier_in(&Tag::compound([("other", Tag::String("inferium".into()))])),
+            None
+        );
+        assert_eq!(tier_in(&Tag::Int(1)), None);
     }
 }

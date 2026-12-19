@@ -1,0 +1,45 @@
+{
+  "template": "minecraft:iron_ingot",
+  "max_stack_size": 1,
+  "components": {
+    "minecraft:tool": {
+      "rules": [
+        {
+          "blocks": "#minecraft:mineable/pickaxe",
+          "speed": 25.0,
+          "correct_for_drops": true
+        },
+        {
+          "blocks": "#minecraft:mineable/axe",
+          "speed": 25.0,
+          "correct_for_drops": true
+        },
+        {
+          "blocks": "#minecraft:mineable/shovel",
+          "speed": 25.0,
+          "correct_for_drops": true
+        }
+      ],
+      "damage_per_block": 1
+    },
+    "minecraft:enchantable": {
+      "value": 20
+    },
+    "minecraft:attribute_modifiers": [
+      {
+        "type": "minecraft:attack_damage",
+        "amount": 24.0,
+        "operation": "add_value",
+        "slot": "mainhand",
+        "id": "minecraft:base_attack_damage"
+      },
+      {
+        "type": "minecraft:attack_speed",
+        "amount": -3.2,
+        "operation": "add_value",
+        "slot": "mainhand",
+        "id": "minecraft:base_attack_speed"
+      }
+    ]
+  }
+}

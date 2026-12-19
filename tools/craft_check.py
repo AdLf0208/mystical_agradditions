@@ -13,7 +13,15 @@ crafting grid is slots 100-108 row-major, result 200 (`ctl screen`). Cases:
   5. shaped `dragon_egg_crux` (ECE/CDC/ECE: 4 insanium essence, 4 dragon
      scale, 1 diamond block) -> the crux;
   6. shapeless `insanium_farmland` (insanium essence + farmland) -> farmland;
-  7. its control: dirt instead of farmland -> empty result.
+  7. its control: dirt instead of farmland -> empty result;
+  8. shaped `insanium_apple` (4 insanium essence around a golden apple) -> the
+     apple;
+  9. its control: a plain apple in the centre -> empty result;
+ 10. shapeless `insanium_coal` (coal + 2 insanium essence) -> the coal;
+ 11. its control: 3 coal -> empty;
+ 12. shaped `inferium_coal_block` (9 inferium coal) -> the block;
+ 13. its control: 8 inferium coal + 1 stick -> empty;
+ 14. shapeless `inferium_coal_block_uncraft` (1 block) -> 9 inferium coal.
 
 Exits 1 on the first mismatch.
 """
@@ -48,6 +56,23 @@ def main():
                 return slot["slot"]
         raise SystemExit(f"missing ingredient {item} in the inventory")
 
+    def open_table():
+        # The click can miss while a previous screen is still closing on a
+        # loaded runner (measured: the third setup of run 50367458793 opened
+        # no menu). Retry the same click until the table answers, bounded; the
+        # assertion is unchanged, only the wait for the menu is.
+        for _ in range(6):
+            run("interact", x, y, z)
+            wait(5)
+            if "slots" in run("screen"):
+                return
+            try:
+                run("close")
+            except SystemExit:
+                pass
+            wait(5)
+        raise SystemExit(f"the crafting table at {x},{y},{z} never opened its menu")
+
     def setup(items):
         try:
             run("close")
@@ -63,8 +88,7 @@ def main():
         for item, count in items:
             run("give", item, str(count))
         wait(3)
-        run("interact", x, y, z)
-        wait(5)
+        open_table()
 
     def result():
         stack = [s for s in slots() if s["slot"] == 200]
@@ -196,6 +220,66 @@ def main():
             ("minecraft:dirt", ["101"]),
         ],
     )
+    check(
+        "4 insanium essence + 1 golden apple -> insanium_apple",
+        [(f"{MOD}:insanium_essence", 4), ("minecraft:golden_apple", 1)],
+        [
+            (f"{MOD}:insanium_essence", edges),
+            ("minecraft:golden_apple", ["104"]),
+        ],
+        f"{MOD}:insanium_apple",
+        1,
+        take=True,
+    )
+    empty_control(
+        "the same with a plain apple -> nothing",
+        [(f"{MOD}:insanium_essence", 4), ("minecraft:apple", 1)],
+        [
+            (f"{MOD}:insanium_essence", edges),
+            ("minecraft:apple", ["104"]),
+        ],
+    )
+    check(
+        "1 coal + 2 insanium essence -> insanium_coal",
+        [("minecraft:coal", 1), (f"{MOD}:insanium_essence", 2)],
+        [
+            ("minecraft:coal", ["100"]),
+            (f"{MOD}:insanium_essence", ["101", "102"]),
+        ],
+        f"{MOD}:insanium_coal",
+        1,
+        take=True,
+    )
+    empty_control(
+        "3 coal -> nothing (no essence)",
+        [("minecraft:coal", 3)],
+        [("minecraft:coal", ["100", "101", "102"])],
+    )
+    grid = ["100", "101", "102", "103", "104", "105", "106", "107", "108"]
+    check(
+        "9 inferium coal -> inferium_coal_block",
+        [(f"{MOD}:inferium_coal", 9)],
+        [(f"{MOD}:inferium_coal", grid)],
+        f"{MOD}:inferium_coal_block",
+        1,
+        take=True,
+    )
+    empty_control(
+        "8 inferium coal + 1 stick -> nothing",
+        [(f"{MOD}:inferium_coal", 8), ("minecraft:stick", 1)],
+        [
+            (f"{MOD}:inferium_coal", grid[:8]),
+            ("minecraft:stick", ["108"]),
+        ],
+    )
+    check(
+        "1 inferium coal block -> 9 inferium coal",
+        [(f"{MOD}:inferium_coal_block", 1)],
+        [(f"{MOD}:inferium_coal_block", ["100"])],
+        f"{MOD}:inferium_coal",
+        9,
+        take=True,
+    )
 
     run("close")
     wait(3)
@@ -203,8 +287,10 @@ def main():
         for failure in failures:
             print(f"FAIL: {failure}", file=sys.stderr)
         raise SystemExit(1)
-    print("recipe PASS: nether_star_seeds, nether_star_crux, dragon_egg_crux "
-          "and insanium_farmland craft; wrong-ingredient controls stay empty")
+    print("recipe PASS: nether_star_seeds, nether_star_crux, dragon_egg_crux, "
+          "insanium_farmland, insanium_apple, insanium_coal, "
+          "inferium_coal_block and its uncraft craft; wrong-ingredient controls "
+          "stay empty")
 
 
 if __name__ == "__main__":

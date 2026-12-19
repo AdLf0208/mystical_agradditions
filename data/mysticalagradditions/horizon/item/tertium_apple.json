@@ -1,0 +1,19 @@
+{
+  "template": "minecraft:apple",
+  "components": {
+    "minecraft:food": {
+      "nutrition": 10,
+      "saturation": 10.0,
+      "can_always_eat": true
+    },
+    "minecraft:consumable": {
+      "on_consume_effects": [
+        {
+          "type": "mysticalagradditions:essence_apple",
+          "tier": "tertium"
+        }
+      ]
+    },
+    "minecraft:enchantment_glint_override": true
+  }
+}
