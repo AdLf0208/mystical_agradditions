@@ -1,24 +1,54 @@
-//! The game glue: the tier-6 crops' Part and the loot hook.
+//! The game glue: the tier-6 crops' Part, the paxel's shovel Part and the loot/mob-drop hooks.
 //!
 //! Every decision here is [`crate::runtime`]'s; this module only reads the state and the
 //! blocks around it through the level, and turns the result into a `Flow`, an `Option<bool>`
-//! or a list of stacks. The Part is attached to the six crop blocks alone, so the game asks it
-//! only about this mod's crops — the retired bundle's global helpers had to compare the
-//! state's name themselves.
+//! or a list of stacks. Each Part is attached to the objects it answers for alone (the six
+//! crop blocks, the six paxel items), so the game asks it only about this mod's own ids.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use mod_api::{
-    self, BlockKey, BlockPart, BlockPos, BlockState, EntityRef, Flow, GameRuleReadError,
-    GameRuleValue, Host, HostBlockStates, IsBonemealSuccessEvent, IsValidBonemealTargetEvent,
-    ItemDrop, ItemKey, ItemStack, LevelHost, LevelRandomHost, LevelSide, LevelWriteHost,
-    LivingDropsEvent, LootDropsEvent, RandomSource, RandomTickEvent, Registrar, ServerHost,
+    self, ActiveEffect, BlockKey, BlockMetadata, BlockPart, BlockPos, BlockState, BlockTintSource,
+    BlockUpdateFlags, ClientHost, ConfigFile, ConsumeEffectEvent, EffectKey, EntityRef,
+    EquipmentSlot, Flow, GameRuleReadError, GameRuleValue, Hand, Host, HostBlockStates, HostSide,
+    InteractionResult, IsBonemealSuccessEvent, IsValidBonemealTargetEvent, ItemDrop, ItemKey,
+    ItemPart, ItemStack, ItemTintSourceEvent, LevelHost, LevelRandomHost, LevelSide,
+    LevelWriteHost, LivingDropsEvent, LivingRef, LootDropsEvent, RandomSource, RandomTickEvent,
+    RegisterBlockTintSourcesEvent, RegisterItemTintSourcesEvent, Registrar, ServerHost,
+    SoundSource, Tag, TintLayer, UseOnEvent,
 };
 
 use crate::runtime::{self, Crop};
 
 /// The state property a crop's age is read from (vanilla `CropBlock.AGE`).
 const AGE: &str = "age";
+
+/// The live common config, starting from the jar's defaults.
+static CONFIG: RwLock<runtime::ModConfig> = RwLock::new(runtime::JAR_DEFAULTS);
+
+/// The live config; the jar's defaults if the lock is poisoned.
+fn config() -> runtime::ModConfig {
+    match CONFIG.read() {
+        Ok(config) => *config,
+        Err(_) => runtime::JAR_DEFAULTS,
+    }
+}
+
+/// The config for a file the game loaded, when the file is this mod's own:
+/// every mod hears every config, and only ours is ours to read.
+fn config_from(mod_id: &str, text: &str) -> Option<runtime::ModConfig> {
+    (mod_id == runtime::MOD_ID).then(|| runtime::ModConfig::parse(text))
+}
+
+/// Read a config the game loaded or reloaded into the live table.
+pub(super) fn read_config(file: &ConfigFile) {
+    let Some(parsed) = config_from(&file.mod_id, &file.text) else {
+        return;
+    };
+    if let Ok(mut current) = CONFIG.write() {
+        *current = parsed;
+    }
+}
 
 /// One crop of the table with the keys the game knows it by.
 #[derive(Clone, Copy)]
@@ -34,8 +64,8 @@ static ENTRIES: OnceLock<[Entry; runtime::CROPS.len()]> = OnceLock::new();
 
 /// Resolve the content's ids and attach the growth Part to every crop block.
 ///
-/// All six blocks and eighteen items are declared by this same package, and a requested key
-/// is checked after all declarations, so a missing one refuses the mod at load instead of
+/// All six blocks and twenty-four items are declared by this same package, and a requested
+/// key is checked after all declarations, so a missing one refuses the mod at load instead of
 /// failing silently at the first random tick.
 pub(super) fn register(r: &mut dyn Registrar) {
     let entries: [Entry; runtime::CROPS.len()] = std::array::from_fn(|index| {
@@ -53,13 +83,168 @@ pub(super) fn register(r: &mut dyn Registrar) {
     for entry in entries {
         r.block_part(entry.block, CropPart);
     }
+    // The paxel's shovel half: the six paxel items carry one item Part each (the
+    // pin's `minecraft:block_transformer` names one transformer per item, and it is
+    // the axe, so the shovel's flatten is answered here).
+    for tier in runtime::PAXEL_TIERS {
+        let id = runtime::paxel_id(tier.name);
+        let key = r.item_key(&id);
+        r.item_part(key, PaxelPart);
+    }
     let withering_soul = r.item_key(runtime::WITHERING_SOUL);
     let dragon_scale = r.item_key(runtime::DRAGON_SCALE);
+    let effects = effect_keys(r);
     let _ = ENTRIES.set(entries);
     let _ = MOB_KEYS.set(MobKeys {
         withering_soul,
         dragon_scale,
     });
+    let _ = EFFECT_KEYS.set(effects);
+}
+
+/// The consume-effect kind the six apple items name in their
+/// `on_consume_effects`; our namespace, so the loader keeps the entry for the hook.
+const APPLE_KIND: &str = "mysticalagradditions:essence_apple";
+
+/// `client/handler/ColorHandler.onBlockColors` (8.0.15): the block tint sources,
+/// which are the infused farmland's one layer. `IColored.BlockColors` asks the
+/// block for its colour, and `InfusedFarmlandBlock.getColor` is its tier's.
+pub(super) fn register_tints(event: &mut RegisterBlockTintSourcesEvent<'_>) {
+    let Some(color) = runtime::block_tint(runtime::FARMLAND) else {
+        return;
+    };
+    event.sources.register(
+        vec![TintLayer::Source(Arc::new(FarmlandTint(color)))],
+        vec![runtime::FARMLAND.to_owned()],
+    );
+}
+
+/// The infused farmland's tint source: `IColored.BlockColors`' answer is the
+/// block's colour, the same for every state and every tint index.
+struct FarmlandTint(u32);
+
+impl BlockTintSource for FarmlandTint {
+    fn color(&self, _state: &BlockState, _metadata: &dyn BlockMetadata) -> u32 {
+        self.0
+    }
+}
+
+/// `client/handler/ColorHandler.onItemColors` (8.0.15): the two item tint
+/// sources, the farmland item's and the molten buckets'. The source reads the
+/// stack's item id when it is asked, so nothing is resolved at registration.
+pub(super) fn register_item_tints(event: &mut RegisterItemTintSourcesEvent<'_>) {
+    for source in [runtime::FARMLAND_ITEM_TINT, runtime::MOLTEN_BUCKET_TINT] {
+        if !event.sources.iter().any(|added| added.as_str() == source) {
+            event.sources.push(source.to_owned());
+        }
+    }
+}
+
+/// One of the two sources was asked for a stack: its item id decides the
+/// colour. A source that is not ours, or an item we do not colour, is left
+/// alone (the entry draws white).
+pub(super) fn on_item_tint_source(host: &dyn ClientHost, event: &mut ItemTintSourceEvent<'_>) {
+    let item = event.stack.item().id(host);
+    let Some(color) = runtime::item_tint(event.source, &item) else {
+        return;
+    };
+    event.color = color;
+}
+
+/// The six effect keys the apple tiers name, resolved once at registration.
+#[derive(Clone, Copy)]
+struct EffectKeys {
+    absorption: EffectKey,
+    speed: EffectKey,
+    resistance: EffectKey,
+    regeneration: EffectKey,
+    strength: EffectKey,
+    haste: EffectKey,
+}
+
+/// The apple tiers' effect keys.
+static EFFECT_KEYS: OnceLock<EffectKeys> = OnceLock::new();
+
+/// Request the six effects the apple tiers name.
+fn effect_keys(r: &mut dyn Registrar) -> EffectKeys {
+    EffectKeys {
+        absorption: r.effect_key(runtime::ABSORPTION),
+        speed: r.effect_key(runtime::SPEED),
+        resistance: r.effect_key(runtime::RESISTANCE),
+        regeneration: r.effect_key(runtime::REGENERATION),
+        strength: r.effect_key(runtime::STRENGTH),
+        haste: r.effect_key(runtime::HASTE),
+    }
+}
+
+/// The resolved key for one of [`runtime`]'s effect ids, or `None` for another id.
+fn key_for(keys: &EffectKeys, id: &str) -> Option<EffectKey> {
+    match id {
+        "minecraft:absorption" => Some(keys.absorption),
+        "minecraft:speed" => Some(keys.speed),
+        "minecraft:resistance" => Some(keys.resistance),
+        "minecraft:regeneration" => Some(keys.regeneration),
+        "minecraft:strength" => Some(keys.strength),
+        "minecraft:haste" => Some(keys.haste),
+        _ => None,
+    }
+}
+
+/// The `tier` field of an apple's consume-effect payload, or `None` when the
+/// payload carries no readable one.
+fn tier_in(data: &Tag) -> Option<String> {
+    match data.get("tier") {
+        Some(Tag::String(name)) => name.to_string().ok(),
+        _ => None,
+    }
+}
+
+/// `EssenceAppleItem.finishUsingItem` → `EssenceAppleTier.onFoodEaten`: apply the
+/// eaten apple's tier effects, each at level II for its own duration plus the
+/// duration the player already had.
+pub(super) fn on_consume_effect(host: &mut dyn ServerHost, event: &mut ConsumeEffectEvent<'_>) {
+    if event.kind != APPLE_KIND {
+        return;
+    }
+    let Some(tier) = tier_in(event.data).and_then(|name| runtime::AppleTier::by_name(&name)) else {
+        return;
+    };
+    let Some(keys) = EFFECT_KEYS.get() else {
+        return;
+    };
+    let Some(player) = host.players().acting_player() else {
+        return;
+    };
+    let living = LivingRef::new(player.entity());
+    for &id in tier.effects {
+        let Some(key) = key_for(keys, id) else {
+            continue;
+        };
+        let Some(amplifier) = tier.amplifier_of(id) else {
+            continue;
+        };
+        let current = living.effect(&*host, key).map(|effect| effect.duration);
+        let duration = runtime::stacked_duration(current, config().apple_effect_ticks());
+        let effect = ActiveEffect::new(key, duration, amplifier, false, true, true);
+        living.add_effect(host, &effect);
+        if id == runtime::ABSORPTION {
+            grant_absorption(host, living, key);
+        }
+    }
+}
+
+/// `AbsorptionMobEffect`: the status alone draws no hearts, so the apple's
+/// absorption effect grants `4 * (amplifier + 1)` points, as vanilla's
+/// `onEffectAdded` does; `set_absorption` cuts it to the effect's own
+/// `max_absorption` modifier. The stored instance's amplifier is read back
+/// because `MobEffectInstance.update` keeps a stronger effect already present.
+fn grant_absorption(host: &mut dyn ServerHost, living: LivingRef, key: EffectKey) {
+    let amplifier = living
+        .effect(&*host, key)
+        .map_or(runtime::APPLE_EFFECT_AMPLIFIER, |effect| effect.amplifier);
+    let current = living.absorption(&*host).unwrap_or(0.0);
+    let grant = runtime::absorption_grant(amplifier);
+    let _ = living.set_absorption(host, current.max(grant));
 }
 
 /// The table entry whose block is `state`, or `None` for a block that is not a tier-6 crop.
@@ -240,7 +425,12 @@ pub(super) fn on_living_drops(host: &mut dyn ServerHost, event: &mut LivingDrops
     let Some(entity) = host.entity(event.entity) else {
         return;
     };
-    let drawn = runtime::mob_drops(event.kind, soul_roll(host, entity, event.kind), loot);
+    let drawn = runtime::mob_drops(
+        event.kind,
+        soul_roll(host, entity, event.kind),
+        loot,
+        config(),
+    );
     if drawn.withering_souls == 0 && drawn.dragon_scales == 0 {
         return;
     }
@@ -309,9 +499,89 @@ fn push_drop(
     }
 }
 
+/// The paxel's shovel half, attached to the six paxel items in `Hooks::register`.
+struct PaxelPart;
+
+#[mod_api::horizon_part]
+impl ItemPart for PaxelPart {
+    /// `BasePaxelItem.useOn`'s shovel branch, answered before the item's one block
+    /// transformer (`minecraft:axe`) runs. The client half answers nothing, so its
+    /// prediction never writes the world; the server's answer consumes the click.
+    fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else {
+            return None;
+        };
+        flatten(host, event)
+    }
+}
+
+/// The equipment slot the clicking hand wears, so the flatten pays its one use there.
+fn wear_slot(hand: Hand) -> EquipmentSlot {
+    let _ = hand;
+    todo!("the clicking hand's equipment slot")
+}
+
+/// Vanilla's shovel flatten (`block_transformer/shovel.json`), done by the paxel's own
+/// `useOn` because the pin gives the item one transformer and ours is the axe: a block in
+/// `#minecraft:turns_into_dirt_path` with air above becomes `dirt_path`, with the shovel's
+/// sound and one durability.
+fn flatten(host: &mut dyn ServerHost, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
+    let player = host.player(event.player)?;
+    let level = player.level(host)?;
+    let clicked = level.block(host, event.pos)?;
+    let above_pos = [event.pos[0], event.pos[1] + 1, event.pos[2]];
+    let above = level.block(host, above_pos)?;
+    let target = runtime::flatten_target(
+        host.block_in_tag(clicked, runtime::TURNS_INTO_DIRT_PATH_TAG),
+        host.block_in_tag(above, runtime::AIR_TAG),
+        event.face,
+    )?;
+    let state = host.block_state_id(target)?;
+    let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+    match level.set_block(&mut *host, event.pos, state, flags) {
+        Ok(true) => {}
+        _ => return None,
+    }
+    let at = [
+        f64::from(event.pos[0]) + 0.5,
+        f64::from(event.pos[1]) + 0.5,
+        f64::from(event.pos[2]) + 0.5,
+    ];
+    level.play_sound(
+        &mut *host,
+        runtime::FLATTEN_SOUND,
+        at,
+        SoundSource::Blocks,
+        1.0,
+        1.0,
+    );
+    let living = LivingRef::new(player.entity());
+    let _ = living.hurt_and_break(&mut *host, wear_slot(event.hand), 1);
+    Some(InteractionResult::SuccessServer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_this_mods_config_file_is_read() {
+        assert_eq!(
+            config_from("mysticalagradditions", "essenceAppleDuration = 10"),
+            Some(runtime::ModConfig {
+                essence_apple_duration: 10,
+                ..runtime::ModConfig::default()
+            })
+        );
+        assert_eq!(
+            config_from("mysticalagriculture", "essenceAppleDuration = 10"),
+            None
+        );
+        assert_eq!(
+            config_from("mysticalagradditions", "essenceAppleDuration = nope"),
+            Some(runtime::ModConfig::default())
+        );
+    }
 
     #[test]
     fn only_an_explicit_false_do_mob_loot_turns_the_handler_off() {
@@ -347,5 +617,57 @@ mod tests {
         assert_eq!(age_in("mysticalagriculture:inferium_crop[age=2]"), None);
         assert_eq!(age_in("mysticalagradditions:nether_star_crop"), None);
         assert_eq!(age_in("mysticalagradditions:nether_star_crux[age=1]"), None);
+    }
+
+    #[test]
+    fn the_tier_is_read_from_the_apple_payload() {
+        assert_eq!(
+            tier_in(&Tag::compound([("tier", Tag::String("insanium".into()))])),
+            Some("insanium".to_owned())
+        );
+        assert_eq!(tier_in(&Tag::compound([("tier", Tag::Int(6))])), None);
+        assert_eq!(
+            tier_in(&Tag::compound([("other", Tag::String("inferium".into()))])),
+            None
+        );
+        assert_eq!(tier_in(&Tag::Int(1)), None);
+    }
+
+    #[test]
+    fn the_farmland_registers_one_tint_layer_and_nothing_else() {
+        let mut registry = mod_api::BlockTintRegistry::default();
+        register_tints(&mut mod_api::RegisterBlockTintSourcesEvent {
+            sources: &mut registry,
+        });
+        let layers = registry.into_layers();
+        assert_eq!(
+            layers.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec![runtime::FARMLAND]
+        );
+        let farmland = &layers[runtime::FARMLAND];
+        assert_eq!(farmland.len(), 1, "IColored.BlockColors is one tint layer");
+        assert!(
+            matches!(farmland[0], mod_api::TintLayer::Source(_)),
+            "the jar registers its own BlockColors source, not a vanilla one"
+        );
+    }
+
+    #[test]
+    fn the_item_tints_register_the_two_sources_and_keep_others() {
+        let mut sources = vec!["example:first".to_owned()];
+        let mut event = mod_api::RegisterItemTintSourcesEvent {
+            sources: &mut sources,
+        };
+        register_item_tints(&mut event);
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0], "example:first");
+        assert_eq!(sources[1], runtime::FARMLAND_ITEM_TINT);
+        assert_eq!(sources[2], runtime::MOLTEN_BUCKET_TINT);
+    }
+
+    #[test]
+    fn the_wear_slot_follows_the_clicking_hand() {
+        assert_eq!(wear_slot(Hand::Main), EquipmentSlot::MainHand);
+        assert_eq!(wear_slot(Hand::Off), EquipmentSlot::OffHand);
     }
 }

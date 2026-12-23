@@ -1,6 +1,11 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "mysticalagradditions:item/insanium_farmland"
+    "model": "mysticalagradditions:item/insanium_farmland",
+    "tints": [
+      {
+        "type": "mysticalagradditions:farmland"
+      }
+    ]
   }
 }

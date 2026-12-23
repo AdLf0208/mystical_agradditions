@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Five e2e legs in one go: the default scenario (must pass), the growth selftest,
-# the young-crop negative and the mob-drop selftest (all three must fail at their
-# live assertion), and — when CONTROL_GAME is set — the same scenario on an
-# unmodified game, which must fail at its first binding check. The game is a
-# launcher-built binary carrying the package, so it is passed in, not built here:
+# Every e2e leg in one go: the default scenario (must pass), the growth selftest,
+# the young-crop negative, the mob-drop, item-tint and shovel selftests (all must
+# fail at their live assertion), and — when CONTROL_GAME is set — the same
+# scenario on an unmodified game, which must fail at its first binding check. The
+# game is a launcher-built binary carrying the package, so it is passed in, not
+# built here:
 #   horizon-launcher native-build ports/mysticalagradditions --instance <i> --trust-native-code
 #   GAME=<that horizon-client> tools/e2e-all.sh
 #   CONTROL_GAME=<an unmodified horizon-client> GAME=… tools/e2e-all.sh   # adds the counterfactual
@@ -48,6 +49,20 @@ if DROPS_SELFTEST=1 "$PORT/tools/e2e.sh" >"$LOG/e2e-drops-selftest.log" 2>&1; th
     exit 1
 fi
 grep -E "^(FAIL|EXIT):" "$LOG/e2e-drops-selftest.log" | tail -2
+
+echo "== e2e item-tint selftest (expected to fail) =="
+if SELFTEST=item-tint "$PORT/tools/e2e.sh" >"$LOG/e2e-item-tint-selftest.log" 2>&1; then
+    echo "FAIL: the item-tint selftest passed; the tint assertion is not alive" >&2
+    exit 1
+fi
+grep -E "^(FAIL|EXIT):" "$LOG/e2e-item-tint-selftest.log" | tail -2
+
+echo "== e2e shovel selftest (expected to fail) =="
+if SELFTEST=shovel "$PORT/tools/e2e.sh" >"$LOG/e2e-shovel-selftest.log" 2>&1; then
+    echo "FAIL: the shovel selftest passed; the stick differential is not alive" >&2
+    exit 1
+fi
+grep -E "^(FAIL|EXIT):" "$LOG/e2e-shovel-selftest.log" | tail -2
 
 if [ -n "${CONTROL_GAME:-}" ]; then
     echo "== e2e control: the same scenario on the unmodified game (expected to fail) =="

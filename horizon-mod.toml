@@ -1,15 +1,53 @@
-# Mystical Agradditions for Horizon — the six tier-6 crops and the two mob drops
+# Mystical Agradditions for Horizon — the six tier-6 crops, the two mob drops, the apples,
+# the essence coal, the molten fluids and the paxels
 # One flat package (the SDK format): this manifest is the mod's only identity, `src/` is
 # compiled by the launcher against the game build [native] pins, and `assets/` + `data/` are
 # the carried content (the six crops, their seeds and essences, the six cruxes, insanium
-# essence and insanium farmland, with their models, textures, loot and recipes).
+# essence and insanium farmland, the six essence apples, the six essence coals and their
+# blocks, with their models, textures, loot and recipes).
 id = "mysticalagradditions"
 name = "Mystical Agradditions"
-# 0.2.1 adds the Wither/Ender-Dragon drop handlers to the 0.2.0 SDK-format package, which
+# 0.2.13 gives the farmland item and the six molten buckets their item tints: the
+# jar's `ColorHandler.onItemColors` registers `IColored.ItemBlockColors` for the
+# farmland item (tier six's 0x40005E) and a fluid tint for each bucket, and the
+# bucket icons are now the two shared layers (fluid under bucket) tinted at draw.
+# 0.2.12 gives the infused farmland its block tint: the jar's
+# `ColorHandler.onBlockColors` registers `IColored.BlockColors` for it, whose
+# colour is tier six's 0x40005E (the crops carry none: their flower colour is 0).
+# 0.2.11 carries the jar's common config: the game writes
+# `config/mysticalagradditions-common.toml` with the jar's defaults when it is
+# missing, and the soul chance, dragon-scale amount and apple duration drive the
+# hooks (the fertilizable flag and the worldgen toggles are parsed and recorded:
+# no carried consumer / static data).
+# 0.2.10 makes the apple-consume check deterministic: the in-game read now
+# asserts the server player's own effect data (the 26.3 field is
+# `active_effects`, not the pre-rename `ActiveEffects`) and the client list
+# together, and the runtime pins that a tier grants only its named effects, each
+# at level II.
+# 0.2.9 adds the creative tab: one tab titled "Mystical Agradditions" with the
+# insanium-essence icon, listing every item this package registers in the jar's
+# family order (the jar registers one tab holding its items).
+# 0.2.8 adds the four nether/end ores with their worldgen: the ore blocks, their
+# configured and placed features and the biome modifiers that add each
+# dimension's ores to its own biomes.
+# 0.2.7 gives the six paxels their axe action: a paxel strips a log (the jar's
+# `useOn` tries the axe before the shovel's; the pin's block-transformer
+# component names one transformer, so the shovel's flatten stays a gap).
+# 0.2.6 adds the six paxels: one pickaxe/axe/shovel per tier with the jar's
+# tool numbers (its mining speed, durability, attack bonus and enchantability).
+# 0.2.5 adds the six molten fluids and their buckets: one world fluid per tier
+# with the jar's tint over the shared still/flowing sprites, and a bucket item
+# for each.
+# 0.2.4 adds the essence-coal family: six coal items and six coal blocks, each item
+# declaring the jar's furnace burn time and each block nine times it.
+# 0.2.3 grants the essence apples' absorption hearts (the status alone draws
+# none) and the in-game assertion that the effect outlives 40 ticks.
+# 0.2.2 re-cut the package at the campaign pin 7ec3f5b and added the six essence apples.
+# 0.2.1 added the Wither/Ender-Dragon drop handlers to the 0.2.0 SDK-format package, which
 # superseded the retired `.hnmod` 0.1.0 (PR #906, closed by the 2026-11-18 format purge
 # because Horizon retired `.hnmod`); the registry entry, the file name and the release must
 # agree.
-version = "0.2.1"
+version = "0.2.13"
 description = """A port of Mystical Agradditions for Horizon: the six tier-6 crops of the parent
 Mystical Agriculture — nether star, dragon egg, gaia spirit, awakened draconium, neutronium and
 nitro crystal — with their seeds, essences and crux blocks, plus insanium essence and insanium
@@ -18,12 +56,32 @@ own crux stands two blocks below it, bone meal is refused on every one of them, 
 drops the jar's own counts: one seed below age 7, and at age 7 one essence plus one seeds. A
 dying Wither leaves a withering soul on the jar's 35% chance, and a dying Ender Dragon leaves
 its eight dragon scales, which is what makes the dragon-scale and withering-soul recipes
-obtainable. The five recipes whose ingredients exist here are carried (two seed recipes, two
-crux recipes, and insanium farmland). The parent Mystical Agriculture mod is required for the
-essence-tier and seed-material items the recipes of the other four families name. This slice
-does not include the essence-coal chain, the apples, the paxels, the nether and end ores with
-their worldgen, the six molten fluids, the Tinkers' data, the config, the creative tab, the
-client tint and the farmland fall behaviour; all of them are recorded gaps."""
+obtainable. The six essence apples are food whose effects stack: each apple applies its tier's
+effect list at level II for the jar's 180 seconds, added to whatever duration the effect
+already had, and the absorption effect's hearts are granted with it (level II is 8 points,
+four hearts). The six essence coals and their blocks are furnace fuels carrying the jar's
+own burn times (2400 for inferium doubling to 76800 for insanium; a block item burns nine
+times its coal), and the recipes whose ingredients exist here are carried (two seed
+recipes, two crux recipes, insanium farmland, the insanium apple, insanium coal, and each
+coal block with its uncrafting). The six molten fluids are world fluids with buckets: each
+`molten_<tier>` carries the jar's own tint over one shared still/flowing sprite, pours as a
+source a bucket places, and fills a bucket back; the six `molten_<tier>_bucket` items are
+generated from the jar's textures. The six paxels (inferium to awakened supremium; the
+jar has no insanium paxel) are pickaxe, axe and shovel in one: each carries its tier's
+mining speed on all three mineable tags, its durability (half again the tier's, or
+unbreakable at supremium and awakened supremium), its attack bonus and its enchantability,
+and the axe transformer, so a paxel strips a log like an axe (the shovel half is a recorded
+gap: the pin's component names one transformer). The four nether/end ores (inferium and
+prosperity) carry their blocks, loot, configured and placed features and biome modifiers:
+they generate as veins in netherrack and end stone, and each dimension's biomes receive
+only its own ores. The creative tab is the jar's one tab: it is titled "Mystical
+Agradditions", iconed with the insanium essence, and lists every item this
+package registers in the jar's family order. The parent Mystical Agriculture mod is required for the
+essence-tier and seed-material items the recipes of the other families name. The
+common config is carried and read: the Wither's soul chance, the dragon-scale amount and
+the apple duration drive the hooks, while the fertilizable flag (the parent's fertilizer
+items are not carried) and the worldgen toggles (the biome modifiers are static data) are
+recorded. The Tinkers' data and the farmland fall behaviour remain recorded gaps."""
 authors = ["BlakeBr0", "AdLf0208"]
 # MIT, read from the jar's META-INF/neoforge.mods.toml and the upstream LICENSE; rank 0.
 # Local-only until the campaign maintainer approves publishing (ARCHITECTURE.md §8).
@@ -36,13 +94,18 @@ api = "0.2"
 # single player and a LAN host working.
 side = "both"
 # The one shared value every manifest carries ("May add blocks, items, mob effects and entity
-# types to your worlds"): this mod declares thirteen blocks and eighteen items. It is a schema
+# types to your worlds"): this mod declares nineteen blocks and twenty-four items. It is a schema
 # requirement, not a claim that a mod without content may drop it.
 capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
-# 0.2.1 (2026-11-21): adds the Wither drop handler (Hooks::living_drops) to the 0.2.0
-# SDK-format package, on the 2026-11-20 SDK nightly 0a875da.
+# 0.2.13 (2026-12-20): the farmland item's and the six buckets' item tints.
+# 0.2.6 (2026-12-19): the six paxels and their tool components.
+# 0.2.5 (2026-12-19): the six molten fluids and their buckets.
+# 0.2.4 (2026-12-19): the essence-coal family, the furnace burn proof and its recipes.
+# 0.2.3 (2026-12-19): the apples' absorption hearts, plus the 40-tick in-game assertion.
+# 0.2.2 (2026-12-18): the six essence apples, re-cut at the campaign pin 7ec3f5b.
+# 0.2.1 was the Wither drop handler on the 2026-11-20 SDK nightly 0a875da.
